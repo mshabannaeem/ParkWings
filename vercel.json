@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": true,
+  "builds": [
+    { "src": "index.html", "use": "@vercel/static" },
+    { "src": "style.css", "use": "@vercel/static" },
+    { "src": "APIs.js", "use": "@vercel/static" },
+    { "src": "Addons.js", "use": "@vercel/static" },
+    { "src": "Carlito-Regular.ttf", "use": "@vercel/static" },
+    { "src": "favicon-64.png", "use": "@vercel/static" },
+    { "src": "favicon.png", "use": "@vercel/static" },
+    { "src": "Gracie_Aquos.otf", "use": "@vercel/static" },
+    { "src": "hero-800.jpg", "use": "@vercel/static" },
+    { "src": "hero.jpg", "use": "@vercel/static" },
+    { "src": "Lorvena.ttf", "use": "@vercel/static" },
+    { "src": "monogram.png", "use": "@vercel/static" },
+    { "src": "primary-logo.png", "use": "@vercel/static" },
+    { "src": "secondary-logo.png", "use": "@vercel/static" },
+    { "src": "send-booking-confirmation.js", "use": "@vercel/node" },
+    { "src": "send-contact-message.js", "use": "@vercel/node" }
+  ]
+}

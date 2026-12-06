@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <!-- Viewport tag: makes the layout follow the device width on phones -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ParkWings | UK Airport Parking</title>
+  <meta name="description" content="Book UK airport parking with ParkWings.">
+  <link rel="icon" type="image/png" href="favicon-64.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="root"></div>
+  <noscript>ParkWings needs JavaScript to run. Please turn it on and reload the page.</noscript>
+
+  <!-- React and Babel load from a CDN; APIs.js and Addons.js hold the browser features and fixes -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+  <script src="APIs.js"></script>
+  <script src="Addons.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo } = React;
+    const API = window.PW_API, ADD = window.PW_ADDONS;
+
+    /* ---------- Site content ---------- */
+    const AIRPORTS = ["Heathrow", "Gatwick", "Manchester", "Stansted", "Luton", "Birmingham", "Edinburgh", "Bristol"];
+    const TIME_24H = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+    const TIME_OPTIONS = Array.from({ length: 96 }, (_, index) =>
+      String(Math.floor(index / 4)).padStart(2, "0") + ":" + String((index % 4) * 15).padStart(2, "0"));
+    // Each category gets its own page; "subs" are the page contents.
+    const CATEGORIES = [
+      { slug: "parking", short: "Parking", title: "Airport parking",
+        blurb: "Explore airport parking options for different trip lengths. Submit your airport and travel times as a request; live availability and prices are not checked here.",
+        subs: [
+          ["Meet and greet", "A provider typically collects your car at the terminal and returns it when you land. Availability and terms vary by operator."],
+          ["Park and ride", "You typically park nearby and take a shuttle to the terminal. Check the operator's transfer details before reserving."],
+          ["On-airport parking", "Airport-operated parking is usually on or close to the terminal site. Access and walking distances vary by airport."],
+          ["Long stay", "Designed for longer trips, often with a shuttle. Availability, prices and shuttle times depend on the operator."]] },
+    ];
+
+    // Page titles and meta descriptions (used by ADD.setMeta on every route change)
+    const META = {
+      "": ["Home", "Request UK airport parking with ParkWings."],
+      bookings: ["My Bookings", "Track ParkWings booking requests saved in this browser."],
+      about: ["About Us", "Learn about ParkWings and how we help travellers plan airport parking."],
+      contact: ["Contact Us", "Contact ParkWings by email, WhatsApp or phone."],
+      faq: ["Frequently Asked Questions", "Answers to common questions about ParkWings bookings."],
+      reviews: ["Reviews and feedback", "Read feedback from ParkWings customers or send us yours."],
+      terms: ["Terms and Conditions", "The terms that apply when you submit a parking request with ParkWings."],
+      privacy: ["Privacy Policy", "How ParkWings collects, uses and protects your information."]
+    };
+    CATEGORIES.forEach(c => { META[c.slug] = [c.title, c.blurb]; });
+
+    // Legal text. Rewritten in our own words.
+    const LEGAL = {
+      terms: [
+        ["Using ParkWings", "By submitting a parking request you agree to these terms. If you do not agree, please do not use the request form."],
+        ["Bookings and payment", "This site records your airport and travel times and, when email delivery is configured, emails a request reference. It does not check live parking availability, send requests to operators or process payment, so this email is not proof that a parking space has been reserved."],
+        ["Changes and cancellations", "Because this site does not make or manage parking reservations, contact the parking operator directly about changes or cancellations to a reservation."],
+        ["Your vehicle and belongings", "ParkWings does not handle or hold your vehicle. If you reserve parking with an operator, follow that operator's guidance for your vehicle and belongings."],
+        ["Arrival and late returns", "If you later reserve parking with an operator, follow that operator's arrival and late-return instructions."],
+        ["Our responsibility", "We take care in running the site, but we cannot promise it will always be available or free of errors. Nothing here limits rights you have by law."],
+        ["Complaints", "If something goes wrong, contact us using the Contact Us page and we will respond as soon as we can."],
+        ["Changes to these terms", "We may update these terms. The version on this page is the one that applies when you submit a request."],
+        ["Governing law", "These terms are governed by the law of England and Wales."]],
+      privacy: [
+        ["Information we collect", "The details you enter in a booking request, contact message or feedback form, including your email address and any message you provide."],
+        ["How we use it", "Booking requests and feedback are stored in this browser. When email delivery is configured, contact messages are emailed to ParkWings and booking request summaries are emailed to the address you provide."],
+        ["Browser storage", "We use your browser's local storage to remember booking requests, reviews and your notice preference. This information remains until it is cleared from your browser."],
+        ["Sharing", "Resend processes emails sent by this site. Contact messages go to info@parkwings.co.uk, with the sender's email set as Reply-To. The site loads React and Babel scripts from Cloudflare's cdnjs, and the WhatsApp link opens WhatsApp when selected. This site does not send booking requests to parking operators or take payment. We do not sell your data."],
+        ["Keeping data safe", "Email delivery and storage are handled by the services described above. Do not include payment details or other sensitive information in a message."],
+        ["Your rights", "Under UK data protection law you can contact us to ask about personal data submitted to ParkWings. Booking requests and feedback saved only in this browser can be removed by clearing this site's browser storage."],
+        ["Contact", "Send questions about privacy using the Contact Us page."]]
+    };
+
+    /* ---------- Routing: #/page (works when the file is opened directly) ---------- */
+    function useRoute() {
+      const read = () => location.hash.replace(/^#\/?/, "");
+      const [route, setRoute] = useState(read());
+      useEffect(() => {
+        const onChange = () => { setRoute(read()); window.scrollTo(0, 0); };
+        window.addEventListener("hashchange", onChange);
+        return () => window.removeEventListener("hashchange", onChange);
+      }, []);
+      return route;
+    }
+
+    /* ---------- Reveal text: letters spring in, lilac overlay wipes up on hover ---------- */
+    function RevealText({ text, letterDelay = 0.08, overlayDelay = 0.05, overlayDuration = 0.4, springDuration = 600 }) {
+      return (
+        <h1 className="reveal" aria-label={text}>
+          {[...text].map((ch, i) => (
+            <span key={i} className="rv-letter" aria-hidden="true"
+              style={{ animationDelay: i * letterDelay + "s", animationDuration: springDuration + "ms" }}>
+              {ch}
+              <span className="rv-overlay" style={{ transitionDuration: overlayDuration + "s", transitionDelay: i * overlayDelay + "s" }}>{ch}</span>
+            </span>
+          ))}
+        </h1>
+      );
+    }
+
+    /* ---------- Booking request box + review modal ---------- */
+    function BookingBox({ onBook }) {
+      const [f, setF] = useState({ airport: API.store.get("pw_last_airport", "", true), from: "", fromTime: "", to: "", toTime: "" });
+      const set = k => e => setF({ ...f, [k]: e.target.value });
+      function submit(e) {
+        e.preventDefault();
+        if (!f.airport || !f.from || !f.fromTime || !f.to || !f.toTime) {
+          return ADD.toast("error", "Choose an airport, both dates and both times.");
+        }
+        if (!TIME_24H.test(f.fromTime) || !TIME_24H.test(f.toTime)) {
+          return ADD.toast("error", "Enter both times in 24-hour HH:MM format, from 00:00 to 23:59.");
+        }
+        if (f.from < today) return ADD.toast("error", "Your drop-off date must be today or later.");
+        if (f.to < f.from) return ADD.toast("error", "Your return date must be on or after your drop-off date.");
+        if (f.to === f.from && f.toTime <= f.fromTime) {
+          return ADD.toast("error", "Your return time must be after your drop-off time.");
+        }
+        onBook(f);
+      }
+      const today = new Date().toISOString().slice(0, 10);
+      return (
+        <form className="book-box" onSubmit={submit} noValidate>
+          <label>Airport
+            <select value={f.airport} onChange={set("airport")}>
+              <option value="">Choose airport</option>
+              {AIRPORTS.map(a => <option key={a}>{a}</option>)}
+            </select></label>
+          <div className="book-time-group">
+            <span>Drop-off</span>
+            <div className="book-time-fields">
+              <label>Date<input aria-label="Drop-off date" type="date" min={today} value={f.from} onChange={set("from")} required /></label>
+              <label>Time<select aria-label="Drop-off time (24-hour)" value={f.fromTime} onChange={set("fromTime")} required>
+                <option value="">Select time</option>{TIME_OPTIONS.map(time => <option key={time} value={time}>{time}</option>)}
+              </select></label>
+            </div>
+          </div>
+          <div className="book-time-group">
+            <span>Return</span>
+            <div className="book-time-fields">
+              <label>Date<input aria-label="Return date" type="date" min={f.from || today} value={f.to} onChange={set("to")} required /></label>
+              <label>Time<select aria-label="Return time (24-hour)" value={f.toTime} onChange={set("toTime")} required>
+                <option value="">Select time</option>{TIME_OPTIONS.map(time => <option key={time} value={time}>{time}</option>)}
+              </select></label>
+            </div>
+          </div>
+          <button className="btn" type="submit">Book now</button>
+        </form>
+      );
+    }
+
+    function TicketModal({ booking, onClose, onConfirm }) {
+      const bookingRef = useMemo(() => "PW-" + Math.floor(100000 + Math.random() * 900000), []);
+      const [email, setEmail] = useState("");
+      const [sending, setSending] = useState(false);
+      const [sendError, setSendError] = useState("");
+      const emailRef = useRef(null);
+      useEffect(() => {
+        const esc = e => e.key === "Escape" && onClose();
+        window.addEventListener("keydown", esc);
+        return () => window.removeEventListener("keydown", esc);
+      }, []);
+      async function confirmBooking() {
+        if (sending) return;
+        const address = email.trim();
+        if (!emailRef.current || !emailRef.current.validity.valid) {
+          window.alert("Please enter a valid email address.");
+          if (emailRef.current) emailRef.current.focus();
+          return;
+        }
+        setSending(true);
+        setSendError("");
+        try {
+          await onConfirm({ ...booking, ref: bookingRef, email: address });
+        } catch (error) {
+          const message = error && typeof error.message === "string" ? error.message : "";
+          setSendError(message && message !== "Failed to fetch"
+            ? message
+            : "We couldn't email your booking request details. Check your connection and try again.");
+          setSending(false);
+        }
+      }
+      return (
+        <div className="modal" role="dialog" aria-modal="true" aria-label="Review booking request"
+          onClick={e => e.target === e.currentTarget && onClose()}>
+          <div className="modal-card booking-confirmation">
+            <h2>Review your booking request</h2>
+            <p className="booking-confirm-intro">Submitting this request does not reserve a parking space.</p>
+            <dl className="booking-summary">
+              <div><dt>Airport</dt><dd>{booking.airport}</dd></div>
+              <div><dt>Drop-off</dt><dd>{booking.from} at {booking.fromTime}</dd></div>
+              <div><dt>Return</dt><dd>{booking.to} at {booking.toTime}</dd></div>
+              <div><dt>Booking reference</dt><dd>{bookingRef}</dd></div>
+            </dl>
+            <label className="booking-email">Email address
+              <input ref={emailRef} className="field" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" disabled={sending} required />
+            </label>
+            <p className="booking-email-note">When email delivery is configured, we'll send the request details to this address. Any valid email provider is accepted.</p>
+            {sendError && <p className="booking-email-error" role="alert">{sendError}</p>}
+            <div className="booking-confirm-actions">
+              <button className="btn light" type="button" onClick={onClose} disabled={sending}>Cancel</button>
+              <button className="btn" type="button" onClick={confirmBooking} disabled={sending}>{sending ? "Sending..." : "Submit request"}</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    /* ---------- Header and footer ---------- */
+    function Header({ route }) {
+      const [menuOpen, setMenuOpen] = useState(false);
+      const menuRef = useRef(null);
+      const items = [
+        { slug: "", label: "Home" },
+        ...CATEGORIES.map(c => ({ slug: c.slug, label: c.short })),
+        { slug: "bookings", label: "My Bookings" },
+        { slug: "about", label: "About Us" },
+        { slug: "contact", label: "Contact Us" },
+        { slug: "faq", label: "FAQ" },
+        { slug: "reviews", label: "Reviews" }
+      ];
+      const icons = {
+        home: ["M3 10.5 12 3l9 7.5", "M5.5 9.5V21h13V9.5", "M9.5 21v-6h5v6"],
+        parking: ["M4 3h16v18H4z", "M9 17V7h5a3 3 0 0 1 0 6H9"],
+        bookings: ["M4 5h16v4a3 3 0 0 0 0 6v4H4v-4a3 3 0 0 0 0-6z", "m9 12 2 2 4-4"],
+        about: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20", "M12 11v6", "M12 7h.01"],
+        contact: ["M6.6 3.8 9 3.3l2.1 4.1-1.6 1.6a15 15 0 0 0 5.5 5.5l1.6-1.6 4.1 2.1-.5 2.4a2 2 0 0 1-2.2 1.6C10.7 18.1 5.9 13.3 5 6a2 2 0 0 1 1.6-2.2Z"],
+        faq: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20", "M9.5 9a2.5 2.5 0 1 1 4.5 1.5c-1.2.8-2 1.2-2 2.5", "M12 17h.01"],
+        reviews: ["m12 3.5 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"]
+      };
+      useEffect(() => {
+        setMenuOpen(false);
+      }, [route]);
+      useEffect(() => {
+        if (!menuOpen) return;
+        function closeMenu(e) {
+          if (e.type === "keydown" && e.key === "Escape") setMenuOpen(false);
+          if (e.type === "pointerdown" && menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false);
+        }
+        document.addEventListener("keydown", closeMenu);
+        document.addEventListener("pointerdown", closeMenu);
+        return () => {
+          document.removeEventListener("keydown", closeMenu);
+          document.removeEventListener("pointerdown", closeMenu);
+        };
+      }, [menuOpen]);
+      return (
+        <header className={"site-header" + (route === "" ? " over-hero" : "")}>
+          <div className="wrap">
+            <a className="logo" href="#/" aria-label="ParkWings home"><img src="secondary-logo.png" alt="ParkWings" /></a>
+            <nav className="nav" aria-label="Main">
+              {items.map(i => {
+                const icon = i.slug || "home";
+                return (
+                  <a key={icon} href={"#/" + i.slug} className={"nav-link" + (route === i.slug ? " active" : "")}
+                    aria-label={i.label} title={i.label} aria-current={route === i.slug ? "page" : undefined}>
+                    <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      {icons[icon].map((path, index) => <path key={index} d={path} />)}
+                    </svg>
+                    <span className="nav-label">{i.label}</span>
+                  </a>
+                );
+              })}
+            </nav>
+          </div>
+          <div className="mobile-menu-container" ref={menuRef}>
+            <button className="mobile-menu-toggle" type="button" aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={menuOpen} aria-controls={menuOpen ? "mobile-main-menu" : undefined}
+              onClick={() => setMenuOpen(!menuOpen)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+            </button>
+            {menuOpen && <nav id="mobile-main-menu" className="mobile-menu" aria-label="Mobile menu">
+              {items.map(i => {
+                const icon = i.slug || "home";
+                return (
+                  <a key={icon} href={"#/" + i.slug} className={"mobile-menu-link" + (route === i.slug ? " active" : "")}
+                    aria-current={route === i.slug ? "page" : undefined} onClick={() => setMenuOpen(false)}>
+                    <svg className="mobile-menu-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      {icons[icon].map((path, index) => <path key={index} d={path} />)}
+                    </svg>
+                    <span>{i.label}</span>
+                  </a>
+                );
+              })}
+            </nav>}
+          </div>
+        </header>
+      );
+    }
+
+    function Footer() {
+      async function copyLink() {
+        const ok = await API.clipboard.copy(location.href);
+        ADD.toast(ok ? "success" : "error", ok ? "Link copied to your clipboard." : "Could not copy the link. Copy it from the address bar instead.");
+      }
+      async function enableAlerts() {
+        const ok = await API.notify("Notifications are on", "We will tell you when a booking request is received.");
+        ADD.toast(ok ? "success" : "error", ok ? "Notifications are on." : "Notifications are blocked. Allow them in your browser settings to turn them on.");
+      }
+      return (
+        <footer className="site-footer">
+          <div className="wrap foot-grid">
+            <div><img src="monogram.png" alt="" /><p>UK airport parking guidance for your next trip.</p></div>
+            <div><h4>Explore</h4><ul>
+              {CATEGORIES.map(c => <li key={c.slug}><a href={"#/" + c.slug}>{c.title}</a></li>)}
+              <li><a href="#/bookings">My Bookings</a></li><li><a href="#/about">About Us</a></li>
+              <li><a href="#/contact">Contact Us</a></li><li><a href="#/faq">FAQ</a></li>
+              <li><a href="#/reviews">Reviews and feedback</a></li></ul></div>
+            <div><h4>Legal and tools</h4><ul>
+              <li><a href="#/terms">Terms and Conditions</a></li><li><a href="#/privacy">Privacy Policy</a></li>
+              <li><button type="button" onClick={copyLink}>Copy page link</button></li>
+              <li><button type="button" onClick={enableAlerts}>Turn on notifications</button></li></ul></div>
+          </div>
+          <div className="wrap copy">&copy; {new Date().getFullYear()} ParkWings. All rights reserved.</div>
+        </footer>
+      );
+    }
+
+    /* ---------- Pages ---------- */
+    function Home({ onBook }) {
+      return (
+        <>
+          <section className="hero">
+            <img src="hero.jpg" srcSet="hero-800.jpg 800w, hero.jpg 1376w" sizes="100vw" alt="An airport terminal at dusk with a plane taking off" loading="eager" />
+            <div className="wrap">
+              <RevealText text="ParkWings" />
+              <p>Plan airport parking for your next UK trip.</p>
+              <BookingBox onBook={onBook} />
+            </div>
+          </section>
+          <section className="section"><div className="wrap">
+            <h2>Airport parking for a smoother journey</h2>
+            {CATEGORIES.map(c => (
+              <div className="offer" key={c.slug}>
+                <div><h3>{c.title}</h3></div>
+                <div><p>{c.blurb}</p><a className="btn light" href={"#/" + c.slug}>See {c.short.toLowerCase()}</a></div>
+              </div>
+            ))}
+          </div></section>
+        </>
+      );
+    }
+
+    function CategoryPage({ cat, onBook }) {
+      return (
+        <>
+          <section className="page-head"><div className="wrap">
+            <h1>{cat.title}</h1><p>{cat.blurb}</p><BookingBox onBook={onBook} />
+          </div></section>
+          <section className="section"><div className="wrap">
+            {cat.subs.map(s => (
+              <div className="sub-row" key={s[0]}><h3>{s[0]}</h3><p>{s[1]}</p></div>
+            ))}
+          </div></section>
+        </>
+      );
+    }
+
+    function BookingCard({ booking }) {
+      const receivedAt = booking.receivedAt || booking.confirmedAt;
+      const formattedReceivedAt = receivedAt && Number.isFinite(Date.parse(receivedAt))
+        ? new Date(receivedAt).toLocaleString("en-GB")
+        : null;
+      const displayedStatus = booking.status === "Confirmed" ? "Request received" : booking.status || "Request received";
+      return (
+        <article className="booking-card">
+          <div className="booking-card-head">
+            <div><p className="booking-ref-label">Booking reference</p><h2>{booking.ref || "Unavailable"}</h2></div>
+            <span className="booking-status">{displayedStatus}</span>
+          </div>
+          <h3>{booking.airport || "Airport"} airport</h3>
+          <dl className="booking-details">
+            <div><dt>Drop-off</dt><dd>{booking.from || "Not recorded"}{booking.fromTime ? " at " + booking.fromTime : ""}</dd></div>
+            <div><dt>Return</dt><dd>{booking.to || "Not recorded"}{booking.toTime ? " at " + booking.toTime : ""}</dd></div>
+          </dl>
+          {formattedReceivedAt && <p className="booking-confirmed">Request received {formattedReceivedAt}</p>}
+        </article>
+      );
+    }
+
+    function BookingsPage() {
+      const bookings = API.store.get("pw_bookings", []);
+      const list = Array.isArray(bookings) ? bookings.filter(booking => booking && typeof booking === "object") : [];
+      const [reference, setReference] = useState("");
+      const [email, setEmail] = useState("");
+      const [lookup, setLookup] = useState(null);
+
+      function trackBooking(e) {
+        e.preventDefault();
+        const normalizedReference = reference.trim().toUpperCase();
+        const normalizedEmail = email.trim().toLowerCase();
+        const referenceMatches = list.filter(booking => String(booking.ref || "").trim().toUpperCase() === normalizedReference);
+        const match = referenceMatches.find(booking => String(booking.email || "").trim().toLowerCase() === normalizedEmail);
+        setLookup(match ? { type: "found", booking: match } : {
+          type: referenceMatches.some(booking => !booking.email) ? "legacy" : "not-found"
+        });
+      }
+
+      return (
+        <section className="section"><div className="wrap booking-page">
+          <h1>My Bookings</h1>
+          <p>Track a booking request using its reference and the email address you used when submitting it.</p>
+          <form className="booking-track-form" onSubmit={trackBooking}>
+            <label>Booking reference
+              <input className="field" value={reference} onChange={e => { setReference(e.target.value); setLookup(null); }} placeholder="PW-123456" autoCapitalize="characters" required />
+            </label>
+            <label>Email used for request
+              <input className="field" type="email" value={email} onChange={e => { setEmail(e.target.value); setLookup(null); }} autoComplete="email" required />
+            </label>
+            <button className="btn" type="submit">Track booking</button>
+          </form>
+          {lookup && lookup.type === "found" && <div className="booking-lookup-result" role="status"><h2>Request found</h2><BookingCard booking={lookup.booking} /></div>}
+          {lookup && lookup.type === "legacy" && <p className="booking-lookup-message" role="status">
+            This request was saved without an email address, so it cannot be matched here. <a href="#/contact">Contact us</a> for help.
+          </p>}
+          {lookup && lookup.type === "not-found" && <p className="booking-lookup-message" role="status">
+            No saved booking matches both details. Check the reference and email, and use the same browser where the booking was made.
+          </p>}
+        </div></section>
+      );
+    }
+
+    function AboutPage() {
+      return (
+        <section className="section"><div className="wrap">
+          <h1>About Us</h1>
+          <p>ParkWings helps travellers plan airport parking for their UK trips.</p>
+          <p>Choose your airport and travel dates on our home page to submit a request. Its details are saved in this browser so you can find them again under My Bookings. A request does not reserve a parking space or go to a parking operator.</p>
+          <a className="btn" href="#/">Find airport parking</a>
+        </div></section>
+      );
+    }
+
+    function FAQPage() {
+      return (
+        <section className="section"><div className="wrap">
+          <h1>Frequently Asked Questions</h1>
+          <div className="faq-list">
+            <details className="faq-item">
+              <summary>How do I make a parking booking?</summary>
+              <p>Choose an airport and your drop-off and return dates and times on the home page, then select Book now to review and submit your request.</p>
+            </details>
+            <details className="faq-item">
+              <summary>Which airports can I choose?</summary>
+              <p>{AIRPORTS.join(", ")}.</p>
+            </details>
+            <details className="faq-item">
+              <summary>Where can I find my booking requests?</summary>
+              <p>Open My Bookings in the same browser and enter the booking reference and email address used when submitting the request. The tracker searches requests saved in that browser.</p>
+            </details>
+            <details className="faq-item">
+              <summary>How can I contact ParkWings?</summary>
+              <p>Visit Contact Us to email us, start a WhatsApp chat, or call our team.</p>
+            </details>
+          </div>
+        </div></section>
+      );
+    }
+
+    function ContactPage() {
+      const [f, setF] = useState({ name: "", email: "", subject: "", message: "" });
+      const [sending, setSending] = useState(false);
+      const [sendError, setSendError] = useState("");
+      const set = k => e => setF({ ...f, [k]: e.target.value });
+      async function submit(e) {
+        e.preventDefault();
+        if (sending) return;
+        if (!f.name.trim() || !f.email.trim() || !f.subject.trim() || !f.message.trim()) {
+          setSendError("Complete all fields before sending your message.");
+          return;
+        }
+        const message = {
+          name: f.name.trim(),
+          email: f.email.trim(),
+          subject: f.subject.trim(),
+          message: f.message.trim()
+        };
+        setSending(true);
+        setSendError("");
+        try {
+          await API.http.post(API.CONTACT_ENDPOINT, message);
+          ADD.toast("success", "Your message has been sent to ParkWings.");
+          setF({ name: "", email: "", subject: "", message: "" });
+        } catch (error) {
+          const reason = error && typeof error.message === "string" ? error.message : "";
+          setSendError(reason && reason !== "Failed to fetch"
+            ? reason
+            : "We couldn't send your message. Check your connection and try again.");
+        } finally {
+          setSending(false);
+        }
+      }
+      return (
+        <section className="section"><div className="wrap">
+          <h1>Contact Us</h1>
+          <p>When email delivery is configured, your message is sent to info@parkwings.co.uk. Replies will go to the email address you provide.</p>
+          <div className="contact-actions" aria-label="Contact by phone">
+            <a className="btn" href="https://wa.me/923284035785" target="_blank" rel="noopener noreferrer">Chat with us on WhatsApp</a>
+            <a className="btn light" href="tel:+923284035785">Call +92 328 403 5785</a>
+          </div>
+          <form className="form-grid" onSubmit={submit} aria-busy={sending}>
+            <label>Name<input className="field" value={f.name} onChange={set("name")} autoComplete="name" maxLength="120" disabled={sending} required /></label>
+            <label>Email<input className="field" type="email" value={f.email} onChange={set("email")} autoComplete="email" maxLength="254" disabled={sending} required /></label>
+            <label>Subject<input className="field" value={f.subject} onChange={set("subject")} maxLength="180" disabled={sending} required /></label>
+            <label>Message<textarea className="field" rows="5" value={f.message} onChange={set("message")} maxLength="5000" disabled={sending} required /></label>
+            {sendError && <p className="contact-form-error" role="alert">{sendError}</p>}
+            <button className="btn" type="submit" disabled={sending}>{sending ? "Sending..." : "Send message"}</button>
+          </form>
+        </div></section>
+      );
+    }
+
+    function ReviewsPage() {
+      const [list, setList] = useState(API.store.get("pw_reviews", []));
+      const [f, setF] = useState({ name: "", rating: "5", message: "" });
+      const set = k => e => setF({ ...f, [k]: e.target.value });
+      function submit(e) {
+        e.preventDefault();
+        if (f.name.trim().length < 2 || f.message.trim().length < 10) return ADD.toast("error", "Add your name and a message of at least 10 characters.");
+        const entry = { name: f.name.trim(), rating: Number(f.rating), message: f.message.trim(), date: new Date().toLocaleDateString("en-GB") };
+        const next = [entry, ...list];
+        if (!API.store.set("pw_reviews", next)) return ADD.toast("error", "Your feedback could not be saved in this browser.");
+        setList(next);
+        setF({ name: "", rating: "5", message: "" });
+        ADD.toast("success", "Thank you. Your feedback was saved in this browser.");
+      }
+      return (
+        <section className="section"><div className="wrap">
+          <h1>Reviews and feedback</h1>
+          <form className="form-grid" onSubmit={submit} noValidate>
+            <label>Name<input className="field" value={f.name} onChange={set("name")} autoComplete="name" /></label>
+            <label>Rating
+              <select className="field" value={f.rating} onChange={set("rating")}>
+                {[5, 4, 3, 2, 1].map(n => <option key={n} value={n}>{n} out of 5</option>)}
+              </select></label>
+            <label>Your feedback<textarea className="field" rows="4" value={f.message} onChange={set("message")}></textarea></label>
+            <button className="btn" type="submit">Save feedback</button>
+          </form>
+          <h2 style={{ marginTop: "3rem" }}>Customer reviews</h2>
+          {list.length === 0
+            ? <p>No reviews yet. This page shows feedback saved in this browser through the form above.</p>
+            : <div className="reviews">{list.map((r, i) => (
+                <article className="review" key={i}>
+                  <div className="stars" aria-label={r.rating + " out of 5"}>{"\u2605".repeat(r.rating)}{"\u2606".repeat(5 - r.rating)}</div>
+                  <p>{r.message}</p><small>{r.name}, {r.date}</small>
+                </article>))}</div>}
+        </div></section>
+      );
+    }
+
+    function LegalPage({ kind }) {
+      return (
+        <section className="section legal"><div className="wrap">
+          <h1>{META[kind][0]}</h1>
+          {LEGAL[kind].map(s => <div key={s[0]}><h3>{s[0]}</h3><p>{s[1]}</p></div>)}
+        </div></section>
+      );
+    }
+
+    function NotFound() {
+      return (
+        <section className="section"><div className="wrap nf">
+          <img src="monogram.png" alt="" />
+          <h1>This page has landed elsewhere</h1>
+          <p>We could not find what you were looking for.</p>
+          <a className="btn" href="#/">Back to home</a>
+        </div></section>
+      );
+    }
+
+    /* ---------- App ---------- */
+    function App() {
+      const route = useRoute();
+      const [booking, setBooking] = useState(null);
+      const [online, setOnline] = useState(API.network.isOnline());
+
+      // One-time setup: site-wide add-ons and online/offline watcher
+      useEffect(() => {
+        ADD.init();
+        return API.network.watch(isOn => {
+          setOnline(isOn);
+          ADD.toast(isOn ? "success" : "error", isOn ? "You are back online." : "You are offline. Bookings and feedback may not send.");
+        });
+      }, []);
+
+      const cat = CATEGORIES.find(c => c.slug === route);
+      const known = route in META;
+      useEffect(() => {
+        const m = known ? META[route] : ["Page not found", "The page you asked for could not be found."];
+        ADD.setMeta(m[0], m[1]);
+      }, [route]);
+
+      async function confirm(b) {
+        const requestRecord = { ...b, status: "Request received", receivedAt: new Date().toISOString() };
+        await API.http.post(API.EMAIL_ENDPOINT, {
+          ref: requestRecord.ref,
+          email: requestRecord.email,
+          airport: requestRecord.airport,
+          from: requestRecord.from,
+          fromTime: requestRecord.fromTime,
+          to: requestRecord.to,
+          toTime: requestRecord.toTime
+        });
+        const previousBookings = API.store.get("pw_bookings", []);
+        const saved = API.store.set("pw_bookings", [...(Array.isArray(previousBookings) ? previousBookings : []), requestRecord]);
+        API.store.set("pw_last_airport", b.airport, true);                          // session storage
+        setBooking(null);
+        ADD.toast(saved ? "success" : "error", saved
+          ? "Request " + b.ref + " received. Details were emailed to " + b.email + "."
+          : "Details were emailed to " + b.email + ", but booking tracking could not be saved in this browser.");
+        API.notify("ParkWings request received", b.ref + " at " + b.airport);
+      }
+
+      let page;
+      if (route === "") page = <Home onBook={setBooking} />;
+      else if (cat) page = <CategoryPage cat={cat} onBook={setBooking} />;
+      else if (route === "bookings") page = <BookingsPage />;
+      else if (route === "about") page = <AboutPage />;
+      else if (route === "contact") page = <ContactPage />;
+      else if (route === "faq") page = <FAQPage />;
+      else if (route === "reviews") page = <ReviewsPage />;
+      else if (route === "terms" || route === "privacy") page = <LegalPage kind={route} />;
+      else page = <NotFound />;
+
+      return (
+        <>
+          {!online && <div className="offline" role="status">You are offline.</div>}
+          <Header route={route} />
+          <main>{page}</main>
+          <Footer />
+          {booking && <TicketModal booking={booking} onClose={() => setBooking(null)} onConfirm={confirm} />}
+        </>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
